@@ -3,22 +3,22 @@ from setuptools import setup, find_packages
 
 # Read README.md for long description
 this_directory = Path(__file__).parent
-long_description = (this_directory / "README.md").read_text(encoding='utf-8')
+long_description = (this_directory / "README.md").read_text(encoding="utf-8")
 
 setup(
     name="m3wal",
-    version="1.1.8",
+    version="1.1.10",
     packages=find_packages(),
     package_data={
-        'm3wal': ['templates/*.template'],
+        "m3wal": ["templates/*.template"],
     },
     install_requires=[
         "material-color-utilities",
         "Pillow",
     ],
     entry_points={
-        'console_scripts': [
-            'm3wal=m3wal.m3wal:main',
+        "console_scripts": [
+            "m3wal=m3wal.m3wal:main",
         ],
     },
     author="Diaz",
