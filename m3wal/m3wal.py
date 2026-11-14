@@ -27,6 +27,64 @@ class M3Color:
             self.config.get("General", "brightness_threshold", fallback="128")
         )
 
+    VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".gif", ".m4v"}
+
+    def is_video(self):
+        return Path(self.wallpaper_path).suffix.lower() in self.VIDEO_EXTS
+
+    def get_still(self):
+        """Return path to a still image for this wallpaper.
+
+        Images are returned as-is. For videos, one keyframe is extracted with
+        ffmpeg (fast: ~0.1s even for 4K) and cached by path+mtime+size, so the
+        same video is never decoded twice.
+        """
+        src = Path(self.wallpaper_path).expanduser()
+        if not self.is_video():
+            return src
+
+        import hashlib
+
+        st = src.stat()
+        key = hashlib.md5(f"{src.resolve()}|{st.st_mtime_ns}|{st.st_size}".encode())
+        still_dir = Path.home() / ".cache" / "m3-colors" / "stills"
+        still_dir.mkdir(parents=True, exist_ok=True)
+        # "_hd": resolusi asli video (dulu 640px -> blur saat jadi wallpaper diam)
+        still = still_dir / f"{src.stem}_{key.hexdigest()[:10]}_hd.jpg"
+
+        if still.exists():
+            print(f"[VIDEO] Using cached frame: {still.name}")
+            return still
+
+        # -skip_frame nokey : only decode keyframes (no decoding of P/B frames)
+        # -ss BEFORE -i    : fast seek; 2s in avoids black/fade-in first frame
+        # tanpa scale     : frame resolusi asli, dipakai awww sebagai wallpaper diam
+        #                   (analisis warna tetap cepat: JPEG di-decode kecil lewat draft())
+        def grab(ss):
+            return subprocess.run(
+                [
+                    "ffmpeg", "-loglevel", "error", "-y",
+                    "-skip_frame", "nokey", "-ss", str(ss), "-i", str(src),
+                    "-frames:v", "1", "-an", "-sn",
+                    "-q:v", "2", str(still),
+                ]
+            ).returncode == 0 and still.exists()
+
+        if not (grab(2) or grab(0)):  # video shorter than 2s -> first frame
+            raise RuntimeError(f"ffmpeg failed to extract a frame from {src}")
+        print(f"[VIDEO] Extracted frame: {still.name}")
+        return still
+
+    def _small_image(self, size=128):
+        """Small RGB copy of the wallpaper (or video frame), loaded only once."""
+        if getattr(self, "_small", None) is None:
+            img = Image.open(self.get_still())
+            img.draft("RGB", (size * 2, size * 2))  # JPEG: decode at reduced size
+            img = img.convert("RGB")
+            img.thumbnail((size, size), Image.LANCZOS)
+            self._small = img
+        return self._small
+
     def load_config(self):
         """Load configuration from m3-colors.conf"""
         import configparser
@@ -113,12 +171,12 @@ class M3Color:
 
     def analyze_wallpaper(self):
         """Extract dominant color & detect brightness"""
-        img = Image.open(self.wallpaper_path)
+        img = self._small_image()
 
         # Detect brightness for auto mode
-        grayscale = img.convert("L")
-        pixels = grayscale.tobytes()
-        avg_brightness = sum(pixels) / len(pixels)
+        from PIL import ImageStat
+
+        avg_brightness = ImageStat.Stat(img.convert("L")).mean[0]
 
         # Auto select light/dark mode based on threshold
         self.mode = "dark" if avg_brightness < self.brightness_threshold else "light"
@@ -132,8 +190,7 @@ class M3Color:
         import numpy as np
 
         # Analyze wallpaper
-        img = Image.open(self.wallpaper_path)
-        img = img.resize((100, 100))
+        img = self._small_image().resize((100, 100))
         pixels = np.array(img)
 
         # Flatten untuk analysis
@@ -180,19 +237,21 @@ class M3Color:
 
         return "CONTENT", f"Balanced (sat={avg_sat:.2f}, safe choice)"
 
+    def _scheme_path(self, variant, mode, ext="json"):
+        """Path output/cache. Mode ikut di nama file supaya dark & light tidak bentrok."""
+        out_dir = Path.home() / ".config" / "m3-colors" / "output"
+        name = Path(self.wallpaper_path).stem
+        return out_dir / f"{name}_{variant}_{mode}_scheme.{ext}"
+
     def load_from_cache(self, mode=None, variant="CONTENT"):
         """Load colors from cached JSON if available, skip generation.
 
         Returns colors dict if cache hit, None if cache miss.
         """
-        wallpaper_name = Path(self.wallpaper_path).stem
-        cache_path = (
-            Path.home()
-            / ".config"
-            / "m3-colors"
-            / "output"
-            / f"{wallpaper_name}_{variant}_scheme.json"
-        )
+        mode = mode if mode and mode != "auto" else self.mode
+        if mode not in ("dark", "light"):
+            return None  # mode belum diketahui -> jangan tebak, generate ulang
+        cache_path = self._scheme_path(variant, mode)
 
         if not cache_path.exists():
             return None
@@ -201,7 +260,7 @@ class M3Color:
             cached = json.load(f)
 
         # Restore state dari cache
-        self.mode = mode if mode and mode != "auto" else cached["mode"]
+        self.mode = mode
         self.source_color = cached["source_color"]
         self.variant = variant
         self.cached_colors = cached["colors"]
@@ -242,8 +301,7 @@ class M3Color:
         variant_enum = variant_map.get(variant.upper(), Variant.CONTENT)
 
         # Generate theme from image
-        img = Image.open(self.wallpaper_path)
-        self.theme = theme_from_image(img, 0, variant_enum)
+        self.theme = theme_from_image(self._small_image(), 0, variant_enum)
 
         # Get source color
         self.source_color = self.theme.source
@@ -434,8 +492,7 @@ class M3Color:
         # Save to ~/.config/m3-colors/output only
         config_dir = Path.home() / ".config" / "m3-colors" / "output"
         config_dir.mkdir(parents=True, exist_ok=True)
-        wallpaper_name = Path(self.wallpaper_path).stem
-        config_path = config_dir / f"{wallpaper_name}_{variant}_scheme.json"
+        config_path = self._scheme_path(variant, self.mode)
 
         output = {
             "wallpaper": self.wallpaper_path,
@@ -467,7 +524,7 @@ class M3Color:
         wallpaper_name = Path(self.wallpaper_path).stem
 
         if output_path is None:
-            output_path = config_dir / f"{wallpaper_name}_{variant}_scheme.css"
+            output_path = self._scheme_path(variant, self.mode, "css")
 
         # Generate CSS content
         css_content = f"""/* Material 3 Color Scheme - {variant} */
@@ -998,6 +1055,13 @@ class M3WAL(M3Color):
         symlink_path.symlink_to(wallpaper_path)
         print(f"Created symlink → {symlink_path}")
 
+        # Still image (video frame for videos) for tools that can't read video
+        # (rofi preview, magick, etc.)
+        still_link = config_dir / "current_wallpaper_still"
+        if still_link.exists() or still_link.is_symlink():
+            still_link.unlink()
+        still_link.symlink_to(Path(self.get_still()).resolve())
+
     def load_deploy_config(self):
         """Load deployment mappings from config"""
         config_file = Path.home() / ".config" / "m3-colors" / "deploy.json"
@@ -1077,6 +1141,7 @@ class M3WAL(M3Color):
             {
                 "M3_MODE": self.mode,
                 "M3_WALLPAPER": self.wallpaper_path,
+                "M3_WALLPAPER_STILL": str(self.get_still()),
                 **{f"M3_{k.upper()}": str(v) for k, v in colors.items()},
             }
         )
@@ -1086,7 +1151,13 @@ class M3WAL(M3Color):
             if script_path.exists() and script_path.is_file():
                 print(f"\n[HOOK] Running script: {script_name}")
                 try:
-                    subprocess.run(["bash", str(script_path)], env=env, check=True)
+                    subprocess.run(
+                        ["bash", str(script_path)],
+                        env=env,
+                        check=True,
+                        stdin=subprocess.DEVNULL,
+                        timeout=15,
+                    )
                     print(f"✓ Success")
                 except Exception as e:
                     print(f"✗ Failed: {e}")
