@@ -634,6 +634,18 @@ Contributions welcome! Please feel free to submit a Pull Request.
 - Performance optimizations
 - Documentation improvements
 
+## Support this project
+
+m3wal is free and open source. If it makes your desktop nicer, you can buy the developer a coffee ☕
+
+[![PayPal](https://img.shields.io/badge/PayPal-mdiaznf23-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.com/paypalme/mdiaznf23)
+[![Trakteer](https://img.shields.io/badge/Trakteer-mdiaznf23-BE1E2D?style=for-the-badge)](https://trakteer.id/mdiaznf23)
+
+- **PayPal** — for supporters outside Indonesia.
+- **Trakteer** — for supporters in Indonesia (QRIS, e-wallets, bank transfer).
+
+Other kinds of support mean a lot too: star ⭐ this repo, report bugs in [Issues](https://github.com/MDiaznf23/m3wal/issues), or send a pull request.
+
 ## License
 
 MIT License - see [LICENSE](LICENSE.txt) file for details.
